@@ -171,6 +171,7 @@ button.tag.all{background:var(--color-card);border:1px solid var(--color-border)
 .label{font-size:13px;color:var(--color-text-secondary);display:flex;align-items:center;gap:8px}
 .money-in{display:flex;align-items:center;gap:6px}
 .money-in .in{width:110px}
+.cal-list{display:grid;gap:8px}.cal-event{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:15px;background:var(--rowbg)}.cal-date{flex:none;width:52px;text-align:center;border-radius:12px;background:var(--accent-soft);padding:6px 3px}.cal-date b{display:block;font:700 19px var(--display)}.cal-date span{font-size:10px;text-transform:uppercase;font-weight:700;color:var(--color-text-secondary)}.cal-info{flex:1;min-width:0}.cal-info strong{display:block;overflow-wrap:anywhere}.cal-actions{display:flex;gap:9px;align-items:center}.cal-form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}.cal-form .wide{grid-column:1/-1}.cal-form .btn{grid-column:1/-1}.cal-form label{font-size:12px;color:var(--color-text-secondary);display:grid;gap:4px}
 
 .wk{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
 .wk .dl{font-size:11.5px;font-weight:600;color:var(--color-text-secondary);padding:2px 0;border-radius:8px}
@@ -945,7 +946,7 @@ function sheetBar(){
   );
 }
 /* ---------- direct Google sign-in (replaces the Claude connector outside Claude) ---------- */
-var GTK='dailydesk.gtok',GSCOPE='https://www.googleapis.com/auth/spreadsheets';
+var GTK='dailydesk.gtok.v2',GSCOPE='https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/calendar.events';
 var gSetup=false,gTok=null,gExp=0,gClient=null,gLoadP=null,gPend=null,gAuthP=null,gWatch=[];
 function GCFG(){return S.life.budget.google||null}
 function gSheetId(v){var m=String(v).match(/\/d\/([A-Za-z0-9_-]+)/);return m?m[1]:String(v).trim()}
@@ -978,7 +979,7 @@ function gAuth(){
       },
       error_callback:function(){var p=gPend;gPend=null;if(p)p.rej({code:'approval_required',message:'Sign-in was not completed.'})}});
     try{gClient.requestAccessToken({})}catch(e){gPend=null;rej({code:'approval_required'})}
-  }).then(function(v){gAuthP=null;gWatch.forEach(function(w){w.pull()});syncBootstrap();return v},function(e){gAuthP=null;throw e});
+  }).then(function(v){gAuthP=null;gWatch.forEach(function(w){w.pull()});syncBootstrap();calLoadedAt=0;calLoad(true);return v},function(e){gAuthP=null;throw e});
   return gAuthP;
 }
 function gApi(id,method,range,body){
@@ -1564,12 +1565,82 @@ function cContent(){
 }
 
 
+/* ---------- Google Calendar integration ---------- */
+var calEvents=[],calLoadedAt=0,calLoading=false,calError='',calEditing=null;
+function calApi(path,method,body){
+  var tok=gToken();
+  if(!tok)return Promise.reject({code:'approval_required'});
+  return fetch('https://www.googleapis.com/calendar/v3'+path,{method:method||'GET',headers:{'Authorization':'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(function(r){
+    if(r.status===204)return {};
+    return r.text().then(function(t){var j={};try{j=t?JSON.parse(t):{}}catch(e){}
+      if(!r.ok){if(r.status===401){gTok=null;try{sessionStorage.removeItem(GTK)}catch(e){}}throw {code:r.status===401?'approval_required':'calendar_error',message:(j.error&&j.error.message)||('Calendar returned '+r.status),status:r.status}}
+      return j;
+    });
+  });
+}
+function calLoad(force){
+  if(calLoading||(!force&&calLoadedAt&&Date.now()-calLoadedAt<60000))return;
+  if(!gToken()){calError='Sign in with Google to connect Calendar.';return}
+  calLoading=true;calError='';
+  var start=new Date();start.setHours(0,0,0,0);
+  var end=addDays(start,31);
+  var q='?timeMin='+encodeURIComponent(start.toISOString())+'&timeMax='+encodeURIComponent(end.toISOString())+'&singleEvents=true&orderBy=startTime&maxResults=50';
+  calApi('/calendars/primary/events'+q,'GET').then(function(j){calEvents=j.items||[];calLoadedAt=Date.now();calLoading=false;draw()}).catch(function(e){calLoading=false;calError=e.message||'Could not load Google Calendar.';draw()});
+}
+function calLocalValue(s){if(!s)return '';var d=new Date(s);return iso(d)+'T'+pad(d.getHours())+':'+pad(d.getMinutes())}
+function calInputValue(d){return iso(d)+'T'+pad(d.getHours())+':'+pad(d.getMinutes())}
+function calSaveEvent(form,ns){
+  var title=form.querySelector('[name="title"]').value.trim();
+  var start=form.querySelector('[name="start"]').value;
+  var end=form.querySelector('[name="end"]').value;
+  var desc=form.querySelector('[name="description"]').value.trim();
+  if(!title||!start||!end){toast('Add a title, start and end time.');return}
+  if(new Date(end)<=new Date(start)){toast('The end must be after the start.');return}
+  var payload={summary:title,description:(desc?desc+'\n\n':'')+'Created from Daily Desk · '+(ns==='life'?'Life':'Business'),start:{dateTime:new Date(start).toISOString()},end:{dateTime:new Date(end).toISOString()}};
+  var path='/calendars/primary/events'+(calEditing?'/'+encodeURIComponent(calEditing.id):'');
+  calApi(path,calEditing?'PATCH':'POST',payload).then(function(){calEditing=null;calLoadedAt=0;calLoad(true);toast('Calendar event saved.')}).catch(function(e){toast(e.message||'Could not save event.')});
+}
+function calEdit(ev){calEditing=ev;draw()}
+function calDelete(ev){if(!confirm('Delete “'+(ev.summary||'this event')+'” from Google Calendar?'))return;calApi('/calendars/primary/events/'+encodeURIComponent(ev.id),'DELETE').then(function(){calLoadedAt=0;calLoad(true);toast('Event deleted.')}).catch(function(e){toast(e.message||'Could not delete event.')})}
+function cCalendar(ns){
+  var now=new Date(),startD=new Date(now.getTime()+3600000),endD=new Date(now.getTime()+7200000),dateInput=h('input',{class:'in',type:'datetime-local',name:'start',required:true,value:calEditing?calLocalValue(calEditing.start.dateTime):calInputValue(startD)});
+  var endInput=h('input',{class:'in',type:'datetime-local',name:'end',required:true,value:calEditing?calLocalValue(calEditing.end.dateTime):calInputValue(endD)});
+  var titleInput=h('input',{class:'in',name:'title',placeholder:'Event title',required:true,value:calEditing?(calEditing.summary||''):''});
+  var descInput=h('input',{class:'in',name:'description',placeholder:'Notes (optional)',value:calEditing?(calEditing.description||''):''});
+  var form=h('form',{class:'cal-form',onsubmit:function(e){e.preventDefault();calSaveEvent(form,ns)}},
+    h('input',{class:'in wide',name:'title',placeholder:'Event title',required:true,value:calEditing?(calEditing.summary||''):''}),
+    h('label',{},'Starts',dateInput),h('label',{},'Ends',endInput),
+    h('input',{class:'in wide',name:'description',placeholder:'Notes (optional)',value:calEditing?(calEditing.description||''):''}),
+    h('button',{class:'btn',type:'submit'},calEditing?'Save changes':'Add to Google Calendar'),
+    calEditing?h('button',{class:'link wide',type:'button',onclick:function(){calEditing=null;draw()}},'Cancel editing'):null
+  );
+  var upcoming=calEvents.filter(function(ev){return ev.status!=='cancelled'}).sort(function(a,b){return new Date((a.start||{}).dateTime||(a.start||{}).date||0)-new Date((b.start||{}).dateTime||(b.start||{}).date||0)});
+  var list=upcoming.map(function(ev){
+    var st=ev.start.dateTime?new Date(ev.start.dateTime):parse(ev.start.date);
+    var end=ev.end&&ev.end.dateTime?new Date(ev.end.dateTime):null;
+    var allDay=!ev.start.dateTime;
+    return h('div',{class:'cal-event'},
+      h('div',{class:'cal-date'},h('b',{},st.toLocaleDateString('en-GB',{day:'numeric'})),h('span',{},st.toLocaleDateString('en-GB',{month:'short'}))),
+      h('div',{class:'cal-info'},h('strong',{},ev.summary||'(No title)'),h('div',{class:'meta'},allDay?'All day':st.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})+(end?' – '+end.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'')),ev.location?h('div',{class:'meta'},ev.location):null),
+      h('div',{class:'cal-actions'},h('button',{class:'link',type:'button',onclick:function(){calEdit(ev)}},'Edit'),h('button',{class:'link',type:'button',onclick:function(){calDelete(ev)}},'Delete'))
+    );
+  });
+  var state=!gToken()?'Connect Google sign-in to load Calendar.':calLoading?'Loading your calendar…':calError?calError:(list.length?'':'No events in the next 31 days.');
+  if(gToken())calLoad(false);
+  return card('c6',head('Google Calendar',ns==='life'?'Personal agenda':'Work & business agenda',h('button',{class:'link',type:'button',onclick:function(){calLoad(true)}},'Refresh')),
+    h('div',{class:'hint'},'Events from your primary Google Calendar · next 31 days'),
+    form,
+    h('div',{class:'cal-list'},list.length?list:[h('div',{class:'empty'},state)])
+  );
+}
+
+
 function lifeCards(){
-  return [cGreeting(),cPriorities('life'),cPomo(),cCapture('life'),cUpcoming('life','c6'),
+  return [cGreeting(),cPriorities('life'),cPomo(),cCalendar('life'),cCapture('life'),cUpcoming('life','c6'),
     sect('Modules','Track the week, watch the month, add your own blocks.'),cWeek(),cBudget()].concat(cBlocks('life'));
 }
 function bizCards(){
-  return [cBizHeader(),cPriorities('biz'),cPomo(),
+  return [cBizHeader(),cPriorities('biz'),cPomo(),cCalendar('biz'),
     cSales(),cOrders(),
     cCatalogue(),cLaunch(),
     cCosts(),cSuppliers(),cContent(),
