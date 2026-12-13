@@ -250,10 +250,11 @@ button.tag.all{background:var(--color-card);border:1px solid var(--color-border)
       <button class="tab" role="tab" type="button" data-tab="life" aria-selected="true">Life</button>
       <button class="tab" role="tab" type="button" data-tab="business" aria-selected="false">Business</button>
     </div>
+    <span class="hint" id="sync-status" aria-live="polite">Cloud sync · sign in on each device</span>
     <button class="link" id="clear" type="button">Clear sample data</button>
   </header>
   <main id="view" class="grid"></main>
-  <p class="foot">Everything you type here is saved in this browser only.</p>
+  <p class="foot">Your dashboard is saved on this device. When Google Sheets is connected, Life and Business data syncs through the “Daily Desk Sync” tab.</p>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
 
@@ -389,7 +390,65 @@ function roll(){
   if(S.life.week!==wk){S.life.week=wk;S.life.habits.forEach(function(x){x.days=[0,0,0,0,0,0,0].map(function(){return false})})}
 }
 roll();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+var syncReady=false,syncApplying=false,syncTimer=null,syncPoll=null,syncStamp=0,syncDirty=false;
+var SYNC_RANGE="'Daily Desk Sync'!A1:C1";
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  if(syncReady&&!syncApplying){
+    syncDirty=true;
+    clearTimeout(syncTimer);
+    syncTimer=setTimeout(syncPush,1200);
+  }
+}
+function syncStatus(msg){var el=$('#sync-status');if(el)el.textContent=msg}
+function syncRead(){
+  var cfg=GCFG();if(!cfg||!gToken())return Promise.reject({code:'approval_required'});
+  return gApi(cfg.sheetId,'GET',SYNC_RANGE).then(function(j){
+    var r=(j.values&&j.values[0])||[];
+    return {stamp:Number(r[0])||0,payload:r[1]||''};
+  });
+}
+function syncPush(){
+  if(!syncReady||syncApplying||!gToken())return;
+  var stamp=Math.max(Date.now(),syncStamp+1);
+  var payload=JSON.stringify(S);
+  if(payload.length>49000){syncStatus('Sync paused · data is too large for one cell');return}
+  gApi(GCFG().sheetId,'PUT',SYNC_RANGE,{range:SYNC_RANGE,majorDimension:'ROWS',values:[[stamp,payload,'Daily Desk sync']]}).then(function(){
+    syncStamp=stamp;syncDirty=false;syncStatus('Synced just now');
+  }).catch(function(){syncStatus('Sync needs attention · tap to reconnect')});
+}
+function syncApply(remote){
+  try{
+    var next=JSON.parse(remote.payload);
+    if(!next||!next.life||!next.biz||!next.pomo)return false;
+    syncApplying=true;S=next;roll();
+    try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+    syncStamp=remote.stamp;syncApplying=false;draw();
+    syncStatus('Synced from another device');
+    return true;
+  }catch(e){syncApplying=false;return false}
+}
+function syncBootstrap(){
+  if(!GCFG()||!gToken()||syncReady)return;
+  syncRead().then(function(remote){
+    if(remote.payload&&remote.stamp){
+      syncApply(remote);
+    }else{
+      syncStamp=0;syncReady=true;syncPush();
+    }
+    syncReady=true;
+    syncStatus('Cloud sync is on');
+    if(syncPoll)clearInterval(syncPoll);
+    syncPoll=setInterval(function(){
+      if(document.hidden||!gToken())return;
+      syncRead().then(function(remote){
+        if(remote.stamp>syncStamp&&remote.payload&&!syncDirty){
+          syncApply(remote);
+        }
+      }).catch(function(){});
+    },15000);
+  }).catch(function(){syncStatus('Sign in to enable cloud sync')});
+}
 save();
 
 /* ---------- ui helpers ---------- */
@@ -919,7 +978,7 @@ function gAuth(){
       },
       error_callback:function(){var p=gPend;gPend=null;if(p)p.rej({code:'approval_required',message:'Sign-in was not completed.'})}});
     try{gClient.requestAccessToken({})}catch(e){gPend=null;rej({code:'approval_required'})}
-  }).then(function(v){gAuthP=null;gWatch.forEach(function(w){w.pull()});return v},function(e){gAuthP=null;throw e});
+  }).then(function(v){gAuthP=null;gWatch.forEach(function(w){w.pull()});syncBootstrap();return v},function(e){gAuthP=null;throw e});
   return gAuthP;
 }
 function gApi(id,method,range,body){
@@ -989,7 +1048,7 @@ function gPanel(){
   try{p=(window.claude&&window.claude.use)?window.claude.use('mcp'):Promise.resolve(null)}catch(e){p=Promise.resolve(null)}
   Promise.resolve(p).catch(function(){return null}).then(function(m){
     mcpNS=m||(GCFG()?gShim:null);mcpReady=true;
-    if(mcpNS===gShim)gLoadGIS().catch(function(){});
+    if(mcpNS===gShim){gLoadGIS().catch(function(){});if(gToken())syncBootstrap();}
     if(sheetCfg()&&mcpNS){startWatch();loadLists()}
     refreshBudget();
   });
