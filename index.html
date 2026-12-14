@@ -946,53 +946,23 @@ function sheetBar(){
   );
 }
 /* ---------- direct Google sign-in (replaces the Claude connector outside Claude) ---------- */
-var GTK='dailydesk.gtok.v2',GSCOPE='https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/calendar.events';
+var GTK='dailydesk.session.v1',WORKER='https://daily-desk-auth.laracamilam27.workers.dev',GSCOPE='https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/calendar.events';
 var gSetup=false,gTok=null,gExp=0,gClient=null,gLoadP=null,gPend=null,gAuthP=null,gWatch=[];
 function GCFG(){return S.life.budget.google||null}
-function gSheetId(v){var m=String(v).match(/\/d\/([A-Za-z0-9_-]+)/);return m?m[1]:String(v).trim()}
-try{var gs0=JSON.parse(sessionStorage.getItem(GTK)||'null');if(gs0&&gs0.e>Date.now()){gTok=gs0.t;gExp=gs0.e}}catch(e){}
-function gToken(){return(gTok&&Date.now()<gExp)?gTok:null}
-function gLoadGIS(){
-  if(window.google&&google.accounts&&google.accounts.oauth2)return Promise.resolve();
-  if(gLoadP)return gLoadP;
-  gLoadP=new Promise(function(res,rej){
-    var sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;
-    sc.onload=function(){res()};sc.onerror=function(){gLoadP=null;rej(new Error('gis'))};
-    document.head.appendChild(sc);
-  });
-  return gLoadP;
+function gSheetId(v){var m=String(v).match(/\\/d\\/([A-Za-z0-9_-]+)/);return m?m[1]:String(v).trim()}
+try{gTok=localStorage.getItem(GTK)||null;gExp=gTok?Date.now()+86400000:0}catch(e){}
+function gToken(){return gTok||null}
+function gAuth(){
+  if(gTok)return Promise.resolve();
+  location.href=WORKER+'/auth/google/start';
+  return Promise.reject({code:'approval_required',message:'Opening Google sign-in…'});
 }
-function gAuth(silent){
-  if(gAuthP)return gAuthP;
-  gAuthP=new Promise(function(res,rej){
-    var c=GCFG();
-    if(!c||!(window.google&&google.accounts&&google.accounts.oauth2)){rej({code:'server_unavailable',retryable:true,message:'Google sign-in is still loading.'});return}
-    gPend={res:res,rej:rej};
-    if(!gClient)gClient=google.accounts.oauth2.initTokenClient({client_id:c.clientId,scope:GSCOPE,
-      callback:function(r){
-        var p=gPend;gPend=null;if(!p)return;
-        if(r&&r.access_token){
-          gTok=r.access_token;gExp=Date.now()+Math.max(60,(+r.expires_in||3600)-60)*1000;
-          try{sessionStorage.setItem(GTK,JSON.stringify({t:gTok,e:gExp}))}catch(e){}
-          p.res();
-        }else p.rej({code:'approval_required',message:'Sign-in was not completed.'});
-      },
-      error_callback:function(){var p=gPend;gPend=null;if(p)p.rej({code:'approval_required',message:'Sign-in was not completed.'})}});
-    try{gClient.requestAccessToken(silent?{prompt:'none'}:{})}catch(e){gPend=null;rej({code:'approval_required'})}
-  }).then(function(v){gAuthP=null;gWatch.forEach(function(w){w.pull()});syncBootstrap();calLoadedAt=0;calLoad(true);return v},function(e){gAuthP=null;throw e});
-  return gAuthP;
-}
-function gSilentAuth(){return gAuth(true)}
 function gApi(id,method,range,body){
-  var tok=gToken();
-  if(!tok)return Promise.reject({code:'approval_required',message:'Sign in with Google.'});
-  var url='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values/'+encodeURIComponent(range)+(method==='PUT'?'?valueInputOption=USER_ENTERED':'?valueRenderOption=FORMATTED_VALUE');
+  var tok=gToken();if(!tok)return Promise.reject({code:'approval_required',message:'Sign in with Google.'});
+  var url=WORKER+'/api/sheets?spreadsheetId='+encodeURIComponent(id)+'&range='+encodeURIComponent(range);
   return fetch(url,{method:method,headers:{'Authorization':'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(function(r){
-    if(r.ok)return r.json();
-    if(r.status===401){gTok=null;try{sessionStorage.removeItem(GTK)}catch(e){}throw {code:'approval_required'}}
-    var transient=r.status===429||r.status>=500;
-    throw {code:transient?'server_unavailable':'tool_error',retryable:transient,status:r.status};
-  },function(){throw {code:'server_unavailable',retryable:true}});
+    return r.json().then(function(j){if(!r.ok){if(r.status===401){gTok=null;try{localStorage.removeItem(GTK)}catch(e){}}throw {code:r.status===401?'approval_required':'tool_error',message:j.message||j.error||'Google Sheets request failed',status:r.status}}return j});
+  }).catch(function(e){if(e&&e.code)throw e;throw {code:'server_unavailable',retryable:true,message:'Could not reach the Daily Desk server.'}});
 }
 function gRun(tool,input){
   input=input||{};
@@ -1027,30 +997,26 @@ var gShim={
 document.addEventListener('visibilitychange',function(){if(!document.hidden)gWatch.forEach(function(w){w.pull()})});
 function gPanel(){
   var c=GCFG()||{};
-  var cid=h('input',{class:'in',id:'g-cid',value:c.clientId||'',placeholder:'Google OAuth client ID',autocomplete:'off','aria-label':'Google OAuth client ID'});
   var lnk=h('input',{class:'in',id:'g-link',value:c.sheetId||'',placeholder:'Paste the Budget 2026 sheet link',autocomplete:'off','aria-label':'Google Sheet link'});
   return h('div',{class:'sheetpanel'},
-    h('div',{class:'eyebrow'},'Google sign-in'),
-    location.protocol==='file:'?h('span',{class:'hint',style:'color:var(--color-alert)'},'This page is open as a local file. Google sign-in only works from an https address or localhost.'):null,
-    cid,lnk,
-    h('span',{class:'hint'},'Both are saved in this browser only.'),
+    h('div',{class:'eyebrow'},'Google connection'),
+    h('span',{class:'hint'},'Connect securely through Daily Desk, then use your Google Sheet for budget data and cloud sync.'),
+    lnk,
     h('div',{class:'srow'},
       h('button',{class:'btn sm',type:'button',onclick:function(){
-        var id=gSheetId(lnk.value),cl=cid.value.trim();
-        if(!cl||!id){toast('Add both the client ID and the sheet link.');return}
-        S.life.budget.google={clientId:cl,sheetId:id};
-        gClient=null;gTok=null;gExp=0;try{sessionStorage.removeItem(GTK)}catch(e){}
-        gSetup=false;mcpNS=gShim;gLoadGIS().catch(function(){});save();sheetConnect();
-      }},'Save and connect'),
+        var id=gSheetId(lnk.value);
+        if(!id){toast('Add your Google Sheet link first.');return}
+        S.life.budget.google={sheetId:id};
+        gSetup=false;save();location.href=WORKER+'/auth/google/start';
+      }},'Save sheet and connect Google'),
       h('button',{class:'link',type:'button',onclick:function(){gSetup=false;refreshBudget(true)}},'Cancel')));
 }
-
 (function(){
-  var p;
-  try{p=(window.claude&&window.claude.use)?window.claude.use('mcp'):Promise.resolve(null)}catch(e){p=Promise.resolve(null)}
-  Promise.resolve(p).catch(function(){return null}).then(function(m){
-    mcpNS=m||(GCFG()?gShim:null);mcpReady=true;
-    if(mcpNS===gShim){gLoadGIS().then(function(){if(gToken())syncBootstrap();else if(GCFG())gSilentAuth().catch(function(){syncStatus('Sign in to enable cloud sync')})}).catch(function(){});}
+  var q=new URLSearchParams(location.search),handoff=q.get('dd_auth');
+  var ready=handoff?fetch(WORKER+'/auth/exchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:handoff})}).then(function(r){if(!r.ok)throw new Error('Google sign-in handoff failed');return r.json()}).then(function(j){gTok=j.token;try{localStorage.setItem(GTK,gTok)}catch(e){};history.replaceState({},'',location.pathname+location.hash);return true}).catch(function(){syncStatus('Google sign-in could not be completed');return false}):Promise.resolve(!!gTok);
+  ready.then(function(connected){
+    mcpNS=GCFG()?gShim:null;mcpReady=true;
+    if(connected&&GCFG())syncBootstrap();
     if(sheetCfg()&&mcpNS){startWatch();loadLists()}
     refreshBudget();
   });
@@ -1569,14 +1535,10 @@ function cContent(){
 /* ---------- Google Calendar integration ---------- */
 var calEvents=[],calLoadedAt=0,calLoading=false,calError='',calEditing=null;
 function calApi(path,method,body){
-  var tok=gToken();
-  if(!tok)return Promise.reject({code:'approval_required'});
-  return fetch('https://www.googleapis.com/calendar/v3'+path,{method:method||'GET',headers:{'Authorization':'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(function(r){
+  var tok=gToken();if(!tok)return Promise.reject({code:'approval_required'});
+  return fetch(WORKER+'/api/calendar?path='+encodeURIComponent(path),{method:method||'GET',headers:{'Authorization':'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(function(r){
     if(r.status===204)return {};
-    return r.text().then(function(t){var j={};try{j=t?JSON.parse(t):{}}catch(e){}
-      if(!r.ok){if(r.status===401){gTok=null;try{sessionStorage.removeItem(GTK)}catch(e){}}throw {code:r.status===401?'approval_required':'calendar_error',message:(j.error&&j.error.message)||('Calendar returned '+r.status),status:r.status}}
-      return j;
-    });
+    return r.json().then(function(j){if(!r.ok){if(r.status===401){gTok=null;try{localStorage.removeItem(GTK)}catch(e){}}throw {code:r.status===401?'approval_required':'calendar_error',message:j.message||j.error||('Calendar returned '+r.status),status:r.status}}return j});
   });
 }
 function calLoad(force){
