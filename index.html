@@ -949,7 +949,7 @@ function sheetBar(){
 var GTK='dailydesk.session.v1',WORKER='https://daily-desk-auth.laracamilam27.workers.dev',GSCOPE='https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/calendar.events';
 var gSetup=false,gTok=null,gExp=0,gClient=null,gLoadP=null,gPend=null,gAuthP=null,gWatch=[];
 function GCFG(){return S.life.budget.google||null}
-function gSheetId(v){var m=String(v).match(/\\/d\\/([A-Za-z0-9_-]+)/);return m?m[1]:String(v).trim()}
+function gSheetId(v){var m=String(v).match(/\/d\/([A-Za-z0-9_-]+)/);return m?m[1]:String(v).trim()}
 try{gTok=localStorage.getItem(GTK)||null;gExp=gTok?Date.now()+86400000:0}catch(e){}
 function gToken(){return gTok||null}
 function gAuth(){
