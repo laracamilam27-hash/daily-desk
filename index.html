@@ -962,7 +962,7 @@ function gLoadGIS(){
   });
   return gLoadP;
 }
-function gAuth(){
+function gAuth(silent){
   if(gAuthP)return gAuthP;
   gAuthP=new Promise(function(res,rej){
     var c=GCFG();
@@ -978,10 +978,11 @@ function gAuth(){
         }else p.rej({code:'approval_required',message:'Sign-in was not completed.'});
       },
       error_callback:function(){var p=gPend;gPend=null;if(p)p.rej({code:'approval_required',message:'Sign-in was not completed.'})}});
-    try{gClient.requestAccessToken({})}catch(e){gPend=null;rej({code:'approval_required'})}
+    try{gClient.requestAccessToken(silent?{prompt:'none'}:{})}catch(e){gPend=null;rej({code:'approval_required'})}
   }).then(function(v){gAuthP=null;gWatch.forEach(function(w){w.pull()});syncBootstrap();calLoadedAt=0;calLoad(true);return v},function(e){gAuthP=null;throw e});
   return gAuthP;
 }
+function gSilentAuth(){return gAuth(true)}
 function gApi(id,method,range,body){
   var tok=gToken();
   if(!tok)return Promise.reject({code:'approval_required',message:'Sign in with Google.'});
@@ -1049,7 +1050,7 @@ function gPanel(){
   try{p=(window.claude&&window.claude.use)?window.claude.use('mcp'):Promise.resolve(null)}catch(e){p=Promise.resolve(null)}
   Promise.resolve(p).catch(function(){return null}).then(function(m){
     mcpNS=m||(GCFG()?gShim:null);mcpReady=true;
-    if(mcpNS===gShim){gLoadGIS().catch(function(){});if(gToken())syncBootstrap();}
+    if(mcpNS===gShim){gLoadGIS().then(function(){if(gToken())syncBootstrap();else if(GCFG())gSilentAuth().catch(function(){syncStatus('Sign in to enable cloud sync')})}).catch(function(){});}
     if(sheetCfg()&&mcpNS){startWatch();loadLists()}
     refreshBudget();
   });
