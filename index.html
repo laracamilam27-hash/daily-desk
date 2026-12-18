@@ -1647,7 +1647,7 @@ function cNiralaSheet(){
         S.biz.google={sheetId:id};save();toast('Nirala spreadsheet saved.');
       }},'Save spreadsheet'),
       h('button',{class:'btn sm',type:'button',onclick:niralaExport},'Export Nirala data')),
-    h('p',{class:'hint'},'Export writes the current Daily Desk records to the matching tabs. It replaces the contents of those tabs, so use a dedicated Nirala workbook and check the data before exporting.')
+    h('p',{class:'hint'},'Export writes the current Daily Desk records from cell A1 in the matching tabs. It does not yet import spreadsheet edits back into Daily Desk; keep the workbook dedicated to Nirala and avoid manually editing rows below the exported data.')
   );
 }
 
