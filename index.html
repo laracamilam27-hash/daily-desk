@@ -1603,12 +1603,52 @@ function lifeCards(){
     sect('Modules','Track the week, watch the month, add your own blocks.'),cWeek(),cBudget()].concat(cBlocks('life'));
 }
 function bizCards(){
-  return [cBizHeader(),cPriorities('biz'),cPomo(),cCalendar('biz'),
+  return [cNiralaSheet(),cBizHeader(),cPriorities('biz'),cPomo(),cCalendar('biz'),
     cSales(),cOrders(),
     cCatalogue(),cLaunch(),
     cCosts(),cSuppliers(),cContent(),
     cCapture('biz'),cUpcoming('biz','c6'),
     sect('Modules','Add checklists, counters and notes for the shop.')].concat(cBlocks('biz'));
+}
+
+
+/* ---------- Nirala Google Sheets connection ---------- */
+function niralaCfg(){return S.biz.google||null}
+function niralaRows(){
+  var sh=S.shop;
+  return {
+    Products:[['ID','Product name','Unit cost EUR','Selling price EUR','Stock','Low stock level'],...sh.products.map(function(p){return [p.id,p.name,p.cost,p.price,p.stock,p.low]})],
+    Orders:[['ID','Date','Customer','Product ID','Product name','Quantity','Unit price EUR','Unit cost EUR','Total EUR','Channel','Status','Note'],...sh.orders.map(function(o){return [o.id,o.date,o.customer,o.pid,o.name,o.qty,o.unit,o.cost,o.total,o.channel,O_STAGES[o.status]||'',o.note||'']})],
+    Expenses:[['ID','Date','Description','Category','Amount EUR'],...sh.costs.map(function(x){return [x.id,x.date,x.name,x.cat,x.amount]})],
+    Suppliers:[['ID','Supplier','Products / speciality','Unit cost EUR','MOQ','Lead time days','Sample status'],...sh.suppliers.map(function(x){return [x.id,x.name,x.item,x.price,x.moq,x.lead,SAMPLE_STAGES[x.sample]||'']})],
+    Content:[['ID','Idea','Content pillar','Status'],...sh.content.map(function(x){return [x.id,x.idea,x.pillar,C_STAGES[x.stage]||'']})],
+    'Launch Plan':[['ID','Phase','Task','Completed'],...sh.tasks.map(function(x){return [x.id,x.phase,x.text,x.done?'Yes':'No']})]
+  };
+}
+function niralaExport(){
+  var cfg=niralaCfg();if(!cfg||!cfg.sheetId){toast('Add the Nirala spreadsheet link first.');return}
+  if(!gToken()){location.href=WORKER+'/auth/google/start';return}
+  var tabs=niralaRows(),names=Object.keys(tabs);
+  Promise.all(names.map(function(n){
+    var range="'"+n+"'!A1";
+    return gApi(cfg.sheetId,'PUT',range,{range:range,majorDimension:'ROWS',values:tabs[n]});
+  })).then(function(){toast('Nirala data exported to Google Sheets.')})
+    .catch(function(e){toast(e&&e.message?e.message:'Export failed. Check the connection and sheet tabs.')});
+}
+function cNiralaSheet(){
+  var cfg=niralaCfg()||{};
+  var inp=h('input',{class:'in',id:'nirala-sheet-link',value:cfg.sheetId||'',placeholder:'Paste the Nirala Google Sheets link','aria-label':'Nirala spreadsheet link'});
+  return card('c8',head('Nirala database','Separate Google Sheet connection'),
+    h('p',{class:'hint'},'Keep your product, order, cost, supplier, content and launch records in the dedicated Nirala workbook. This connection is separate from your personal budget.'),
+    inp,
+    h('div',{class:'srow'},
+      h('button',{class:'btn sm',type:'button',onclick:function(){
+        var id=gSheetId(inp.value);if(!id){toast('Paste the Nirala spreadsheet link first.');return}
+        S.biz.google={sheetId:id};save();toast('Nirala spreadsheet saved.');
+      }},'Save spreadsheet'),
+      h('button',{class:'btn sm',type:'button',onclick:niralaExport},'Export Nirala data')),
+    h('p',{class:'hint'},'Export writes the current Daily Desk records to the matching tabs. It replaces the contents of those tabs, so use a dedicated Nirala workbook and check the data before exporting.')
+  );
 }
 
 /* ---------- draw ---------- */
