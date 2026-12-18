@@ -395,6 +395,7 @@ var syncReady=false,syncApplying=false,syncTimer=null,syncPoll=null,syncStamp=0,
 var SYNC_RANGE="'Daily Desk Sync'!A1:C1";
 function save(){
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  if(niralaCfg()&&!niralaApplying)niralaSchedule();
   if(syncReady&&!syncApplying){
     syncDirty=true;
     clearTimeout(syncTimer);
@@ -1017,6 +1018,7 @@ function gPanel(){
   ready.then(function(connected){
     mcpNS=GCFG()?gShim:null;mcpReady=true;
     if(connected&&GCFG())syncBootstrap();
+    if(connected&&niralaCfg())niralaStart();
     if(sheetCfg()&&mcpNS){startWatch();loadLists()}
     refreshBudget();
   });
@@ -1612,45 +1614,83 @@ function bizCards(){
 }
 
 
-/* ---------- Nirala Google Sheets connection ---------- */
+/* ---------- Nirala Google Sheets two-way sync ---------- */
+var niralaTimer=null,niralaPoll=null,niralaBusy=false,niralaApplying=false,niralaDirty=false,niralaLast='';
 function niralaCfg(){return S.biz.google||null}
-function niralaRows(){
-  var sh=S.shop;
+function niralaSpecs(){
   return {
-    Products:[['ID','Product name','Unit cost EUR','Selling price EUR','Stock','Low stock level'],...sh.products.map(function(p){return [p.id,p.name,p.cost,p.price,p.stock,p.low]})],
-    Orders:[['ID','Date','Customer','Product ID','Product name','Quantity','Unit price EUR','Unit cost EUR','Total EUR','Channel','Status','Note'],...sh.orders.map(function(o){return [o.id,o.date,o.customer,o.pid,o.name,o.qty,o.unit,o.cost,o.total,o.channel,O_STAGES[o.status]||'',o.note||'']})],
-    Expenses:[['ID','Date','Description','Category','Amount EUR'],...sh.costs.map(function(x){return [x.id,x.date,x.name,x.cat,x.amount]})],
-    Suppliers:[['ID','Supplier','Products / speciality','Unit cost EUR','MOQ','Lead time days','Sample status'],...sh.suppliers.map(function(x){return [x.id,x.name,x.item,x.price,x.moq,x.lead,SAMPLE_STAGES[x.sample]||'']})],
-    Content:[['ID','Idea','Content pillar','Status'],...sh.content.map(function(x){return [x.id,x.idea,x.pillar,C_STAGES[x.stage]||'']})],
-    'Launch Plan':[['ID','Phase','Task','Completed'],...sh.tasks.map(function(x){return [x.id,x.phase,x.text,x.done?'Yes':'No']})]
+    Products:{cols:14,head:['Product ID','SKU','Product name','Design / description','Category','Finish','Colour','Supplier ID','Unit cost (EUR)','Selling price (EUR)','Opening stock','Reorder level','Active?','Notes'],out:function(sh){return sh.products.map(function(p){return [p.id,p.sku||'',p.name,p.description||'',p.category||'Jhumka',p.finish||'',p.colour||'',p.supplierId||'',p.cost,p.price,p.stock,p.low,p.active===false?'No':'Yes',p.notes||'']})},into:function(rows,sh){sh.products=rows.map(function(r){return {id:String(r[0]||uid()),sku:r[1]||'',name:r[2]||'',description:r[3]||'',category:r[4]||'Jhumka',finish:r[5]||'',colour:r[6]||'',supplierId:r[7]||'',cost:+r[8]||0,price:+r[9]||0,stock:+r[10]||0,low:+r[11]||4,active:String(r[12]||'Yes').toLowerCase()!=='no',notes:r[13]||''}}).filter(function(p){return p.name})}},
+    Orders:{cols:17,head:['Order ID','Order date','Customer name','Contact / Instagram','Sales channel','Product ID','Product name','Quantity','Unit price (EUR)','Discount (EUR)','Shipping charged (EUR)','Order total (EUR)','Payment status','Fulfilment status','Shipping cost (EUR)','Tracking / delivery ref','Notes'],out:function(sh){return sh.orders.map(function(o){return [o.id,o.date,o.customer,o.contact||'',o.channel,o.pid,o.name,o.qty,o.unit,0,0,o.total,o.payment||'Paid',O_STAGES[o.status]||'New',0,o.tracking||'',o.note||'']})},into:function(rows,sh){sh.orders=rows.map(function(r){var st=O_STAGES.indexOf(r[13]);return {id:String(r[0]||uid()),date:String(r[1]||iso(new Date())),customer:r[2]||'Customer',contact:r[3]||'',channel:r[4]||'Instagram',pid:String(r[5]||''),name:r[6]||'',qty:+r[7]||1,unit:+r[8]||0,cost:(sh.products.filter(function(p){return p.id===String(r[5]||'')})[0]||{}).cost||0,total:+r[11]||(+r[7]||1)*(+r[8]||0),payment:r[12]||'',status:st<0?0:st,note:r[16]||'',tracking:r[15]||'',ts:Date.now()}}).filter(function(o){return o.name})}},
+    Expenses:{cols:10,head:['Expense ID','Date','Category','Description','Supplier ID','Amount (EUR)','Payment method','Related order / batch ID','Receipt link','Notes'],out:function(sh){return sh.costs.map(function(x){return [x.id,x.date,x.cat,x.name,x.supplierId||'',x.amount,x.method||'',x.ref||'',x.receipt||'',x.notes||'']})},into:function(rows,sh){sh.costs=rows.map(function(r){return {id:String(r[0]||uid()),date:String(r[1]||iso(new Date())),cat:r[2]||'Other',name:r[3]||'Expense',supplierId:r[4]||'',amount:+r[5]||0,method:r[6]||'',ref:r[7]||'',receipt:r[8]||'',notes:r[9]||''}}).filter(function(x){return x.name})}},
+    Suppliers:{cols:12,head:['Supplier ID','Supplier name','Contact person','Email / phone','Country / city','Website / Instagram','Product types','MOQ','Lead time (days)','Payment terms','Status','Notes'],out:function(sh){return sh.suppliers.map(function(x){return [x.id,x.name,x.contact||'',x.contactInfo||'',x.location||'',x.link||'',x.item,x.moq,x.lead,x.terms||'',SAMPLE_STAGES[x.sample]||'Requested',x.notes||'']})},into:function(rows,sh){sh.suppliers=rows.map(function(r){var st=SAMPLE_STAGES.indexOf(r[10]);return {id:String(r[0]||uid()),name:r[1]||'',contact:r[2]||'',contactInfo:r[3]||'',location:r[4]||'',link:r[5]||'',item:r[6]||'',moq:+r[7]||0,lead:+r[8]||0,price:0,terms:r[9]||'',sample:st<0?0:st,notes:r[11]||''}}).filter(function(x){return x.name})}},
+    Content:{cols:11,head:['Content ID','Platform','Content pillar','Format','Idea / working title','Caption / brief','Asset link','Planned date','Published date','Status','Performance notes'],out:function(sh){return sh.content.map(function(x){return [x.id,x.platform||'Instagram',x.pillar,'',x.idea,'','','','',C_STAGES[x.stage]||'Idea','']})},into:function(rows,sh){sh.content=rows.map(function(r){var st=C_STAGES.indexOf(r[9]);return {id:String(r[0]||uid()),platform:r[1]||'Instagram',pillar:r[2]||'Product',idea:r[4]||'',stage:st<0?0:st,ts:Date.now()}}).filter(function(x){return x.idea})}},
+    'Launch Plan':{cols:11,head:['Task ID','Phase','Task','Owner','Priority','Status','Start date','Due date','Completed date','Dependency','Notes'],out:function(sh){return sh.tasks.map(function(x){return [x.id,x.phase,x.text,'','',x.done?'Done':'Not started','','','','','']})},into:function(rows,sh){sh.tasks=rows.map(function(r){return {id:String(r[0]||uid()),phase:r[1]||'Launch',text:r[2]||'',done:String(r[5]||'').toLowerCase()==='done'}}).filter(function(x){return x.text})}}
   };
 }
-function niralaExport(){
-  var cfg=niralaCfg();if(!cfg||!cfg.sheetId){toast('Add the Nirala spreadsheet link first.');return}
-  if(!gToken()){location.href=WORKER+'/auth/google/start';return}
-  var tabs=niralaRows(),names=Object.keys(tabs);
-  Promise.all(names.map(function(n){
-    var range="'"+n+"'!A1";
-    return gApi(cfg.sheetId,'PUT',range,{range:range,majorDimension:'ROWS',values:tabs[n]});
-  })).then(function(){toast('Nirala data exported to Google Sheets.')})
-    .catch(function(e){toast(e&&e.message?e.message:'Export failed. Check the connection and sheet tabs.')});
+function niralaReadAll(){
+  var cfg=niralaCfg(),spec=niralaSpecs(),names=Object.keys(spec);
+  return Promise.all(names.map(function(n){var range="'"+n+"'!A1:"+String.fromCharCode(64+spec[n].cols)+"1000";return gApi(cfg.sheetId,'GET',range).then(function(j){return [n,j.values||[]]})}));
 }
+function niralaWriteAll(){
+  var cfg=niralaCfg(),spec=niralaSpecs(),sh=S.shop;
+  return Promise.all(Object.keys(spec).map(function(n){
+    var sp=spec[n],range="'"+n+"'!A1:"+String.fromCharCode(64+sp.cols)+"1000";
+    var rows=[sp.head].concat(sp.out(sh));
+    while(rows.length<1000)rows.push([]);
+    return gApi(cfg.sheetId,'PUT',range,{range:range,majorDimension:'ROWS',values:rows});
+  }));
+}
+function niralaApply(data){
+  niralaApplying=true;
+  try{
+    var spec=niralaSpecs(),sh=S.shop;
+    data.forEach(function(pair){var n=pair[0],rows=pair[1]||[],sp=spec[n];if(!sp)return;
+      if(rows.length>1)sp.into(rows.slice(1).filter(function(r){return r&&r.some(function(v){return v!==''&&v!=null})}),sh);
+      else if(n==='Products'||n==='Orders'||n==='Expenses'||n==='Suppliers'||n==='Content'||n==='Launch Plan')sp.into([],sh);
+    });
+    save();draw();
+  }finally{niralaApplying=false}
+}
+function niralaPull(){
+  if(niralaBusy||niralaDirty||!niralaCfg()||!gToken())return;
+  niralaBusy=true;
+  niralaReadAll().then(function(data){
+    if(niralaDirty)return;
+    var sig=JSON.stringify(data);
+    if(sig!==niralaLast){niralaApply(data);niralaLast=sig;niralaStatus('Synced with Google Sheets')}
+  }).catch(function(e){niralaStatus(e&&e.message||'Sync needs attention')}).then(function(){niralaBusy=false});
+}
+function niralaPush(){
+  if(niralaBusy||niralaApplying||!niralaCfg()||!gToken())return;
+  niralaBusy=true;
+  niralaWriteAll().then(function(){niralaDirty=false;niralaStatus('Synced with Google Sheets');return niralaReadAll()}).then(function(d){niralaLast=JSON.stringify(d)}).catch(function(e){niralaStatus(e&&e.message||'Sync needs attention')}).then(function(){niralaBusy=false});
+}
+function niralaSchedule(){
+  if(niralaApplying||!niralaCfg())return;
+  niralaDirty=true;niralaStatus('Changes waiting to sync');clearTimeout(niralaTimer);niralaTimer=setTimeout(niralaPush,1800);
+}
+function niralaStart(){
+  if(!niralaCfg()||!gToken())return;
+  niralaStatus('Connecting to Nirala sheet…');
+  niralaPull();
+  clearInterval(niralaPoll);niralaPoll=setInterval(niralaPull,30000);
+}
+function niralaStatus(msg){var el=$('#nirala-sync-status');if(el)el.textContent=msg}
 function cNiralaSheet(){
   var cfg=niralaCfg()||{};
   var inp=h('input',{class:'in',id:'nirala-sheet-link',value:cfg.sheetId||'',placeholder:'Paste the Nirala Google Sheets link','aria-label':'Nirala spreadsheet link'});
-  return card('c8',head('Nirala database','Separate Google Sheet connection'),
-    h('p',{class:'hint'},'Keep your product, order, cost, supplier, content and launch records in the dedicated Nirala workbook. This connection is separate from your personal budget.'),
+  return card('c8',head('Nirala database','Google Sheets connection'),
+    h('p',{class:'hint'},'Products, orders, expenses, suppliers, content and launch tasks sync automatically with your dedicated Nirala workbook.'),
     inp,
-    h('div',{class:'srow'},
-      h('button',{class:'btn sm',type:'button',onclick:function(){
-        var id=gSheetId(inp.value);if(!id){toast('Paste the Nirala spreadsheet link first.');return}
-        S.biz.google={sheetId:id};save();toast('Nirala spreadsheet saved.');
-      }},'Save spreadsheet'),
-      h('button',{class:'btn sm',type:'button',onclick:niralaExport},'Export Nirala data')),
-    h('p',{class:'hint'},'Export writes the current Daily Desk records from cell A1 in the matching tabs. It does not yet import spreadsheet edits back into Daily Desk; keep the workbook dedicated to Nirala and avoid manually editing rows below the exported data.')
+    h('div',{class:'srow'},h('button',{class:'btn sm',type:'button',onclick:function(){
+      var id=gSheetId(inp.value);if(!id){toast('Paste the Nirala spreadsheet link first.');return}
+      S.biz.google={sheetId:id};save();niralaLast='';niralaDirty=false;
+      if(!gToken()){location.href=WORKER+'/auth/google/start';return}
+      niralaStart();toast('Nirala sheet connected.');
+    }},'Connect Nirala')),
+    h('span',{class:'hint',id:'nirala-sync-status'},cfg.sheetId?'Waiting for Google connection':'Not connected')
   );
 }
-
 /* ---------- draw ---------- */
 function draw(){
   var v=$('#view');v.textContent='';
