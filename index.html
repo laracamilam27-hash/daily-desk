@@ -1697,7 +1697,7 @@ function cNiralaSheet(){
   return el;
 }
 /* ---------- draw ---------- */
-var CARD_WIDTH_KEY='dailydesk.cardWidths.v1',CARD_HEIGHT_KEY='dailydesk.cardHeights.v1',CARD_ORDER_KEY='dailydesk.cardOrder.v1';
+var CARD_WIDTH_KEY='dailydesk.cardWidths.v2',CARD_HEIGHT_KEY='dailydesk.cardHeights.v2',CARD_ORDER_KEY='dailydesk.cardOrder.v2';
 function readLayout(key){try{return JSON.parse(localStorage.getItem(key)||'{}')}catch(e){return {}}}
 function saveLayout(key,data){try{localStorage.setItem(key,JSON.stringify(data))}catch(e){}}
 function saveCardWidth(key,span){var all=readLayout(CARD_WIDTH_KEY);all[key]=span;saveLayout(CARD_WIDTH_KEY,all)}
@@ -1721,18 +1721,35 @@ function addCardAdjuster(el){
   var grip=h('button',{class:'card-drag',type:'button',title:'Drag to move section','aria-label':'Move section'});grip.textContent='⠿';
   grip.addEventListener('pointerdown',function(ev){
     if(window.matchMedia('(max-width:620px)').matches)return;
-    ev.preventDefault();el.classList.add('dragging');grip.setPointerCapture(ev.pointerId);
-    function move(e){
-      var cards=Array.from($('#view').children).filter(function(x){return x!==el&&x.classList.contains('card')});
-      if(!cards.length)return;
-      var best=null,bestDist=Infinity,bestRect=null;
-      cards.forEach(function(x){var r=x.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dist=Math.pow(e.clientX-cx,2)+Math.pow(e.clientY-cy,2);if(dist<bestDist){best=x;bestDist=dist;bestRect=r}});
-      if(!best)return;
-      var before=(Math.abs(e.clientY-(bestRect.top+bestRect.height/2))>Math.abs(e.clientX-(bestRect.left+bestRect.width/2)))?e.clientY<bestRect.top+bestRect.height/2:e.clientX<bestRect.left+bestRect.width/2;
-      if(before){if(best.previousElementSibling!==el)best.before(el)}else if(best.nextElementSibling!==el)best.after(el);
+    ev.preventDefault();
+    var view=$('#view');
+    var others=Array.from(view.children).filter(function(x){return x!==el&&x.classList.contains('card')}).map(function(x){
+      var r=x.getBoundingClientRect();
+      return {node:x,top:r.top,left:r.left,right:r.right,bottom:r.bottom,cx:r.left+r.width/2,cy:r.top+r.height/2};
+    }).sort(function(a,b){return Math.abs(a.cy-b.cy)>24?a.cy-b.cy:a.left-b.left});
+    el.classList.add('dragging');
+    grip.setPointerCapture(ev.pointerId);
+    function up(e){
+      el.classList.remove('dragging');
+      grip.removeEventListener('pointermove',move);
+      grip.removeEventListener('pointerup',up);
+      grip.removeEventListener('pointercancel',up);
+      var x=e.clientX,y=e.clientY,target=null;
+      for(var i=0;i<others.length;i++){
+        var r=others[i];
+        var sameRow=Math.abs(y-r.cy)<Math.max(35,(r.bottom-r.top)*.35);
+        if(y<r.cy- Math.max(25,(r.bottom-r.top)*.25) || (sameRow&&x<r.cx)){
+          target=r.node;break;
+        }
+      }
+      if(target)target.before(el);else view.append(el);
+      var order=Array.from(view.children).map(function(node){return node.dataset.layoutKey}).filter(Boolean);
+      var all=readLayout(CARD_ORDER_KEY);all[tab]=order;saveLayout(CARD_ORDER_KEY,all);
     }
-    function up(){el.classList.remove('dragging');grip.removeEventListener('pointermove',move);grip.removeEventListener('pointerup',up);grip.removeEventListener('pointercancel',up);var order=Array.from($('#view').children).map(function(x){return x.dataset.layoutKey}).filter(Boolean);var all=readLayout(CARD_ORDER_KEY);all[tab]=order;saveLayout(CARD_ORDER_KEY,all)}
-    grip.addEventListener('pointermove',move);grip.addEventListener('pointerup',up);grip.addEventListener('pointercancel',up);
+    function move(e){el.style.transform='translate3d(0,0,0)';}
+    grip.addEventListener('pointermove',move);
+    grip.addEventListener('pointerup',up);
+    grip.addEventListener('pointercancel',up);
   });
   el.append(width,height,grip);
 }
