@@ -12,7 +12,7 @@
 <style>html{padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}.nirala-connection{padding:14px 16px;max-width:680px;grid-column:1/-1}.nirala-connection .head{margin-bottom:6px}.nirala-connection .hint{font-size:12px}.nirala-connection .in{max-width:420px}.nirala-connection .srow{gap:8px;align-items:center}@media(max-width:600px){.nirala-connection{padding:12px}}
 
 
-.card{position:relative}.card-resize,.card-height,.card-drag{position:absolute;z-index:3;width:25px;height:22px;border:1px solid var(--color-border);border-radius:7px;background:var(--color-surface);color:var(--color-text-secondary);font-size:15px;line-height:1;opacity:.55;touch-action:none}.card-resize{right:9px;bottom:8px;cursor:ew-resize}.card-height{left:9px;bottom:8px;cursor:ns-resize}.card-drag{right:9px;top:9px;cursor:grab}.card-resize:hover,.card-height:hover,.card-drag:hover{opacity:1}.card.dragging{opacity:.45}@media(max-width:620px){.card-resize,.card-height,.card-drag{display:none}}
+.card{position:relative}.card-resize,.card-height,.card-drag{position:absolute;z-index:4;width:27px;height:25px;border:1px solid var(--color-border-strong);border-radius:8px;background:rgba(255,255,255,.96);color:var(--color-text-secondary);font-size:14px;line-height:1;opacity:0;visibility:hidden;transition:opacity .15s ease,visibility .15s ease;touch-action:none;box-shadow:0 2px 8px rgba(41,16,12,.08)}.card:hover .card-resize,.card:hover .card-height,.card:hover .card-drag,.card:focus-within .card-resize,.card:focus-within .card-height,.card:focus-within .card-drag{opacity:.9;visibility:visible}.card-resize{right:10px;bottom:10px;cursor:ew-resize}.card-height{right:43px;bottom:10px;cursor:ns-resize}.card-drag{right:10px;top:10px;cursor:grab}.card-resize:hover,.card-height:hover,.card-drag:hover{opacity:1!important;background:#fff}.card.dragging{opacity:.55;outline:2px dashed var(--color-primary-action);outline-offset:3px;z-index:5}@media(max-width:620px){.card-resize,.card-height,.card-drag{display:none}}
 </style>
 <title>Daily Desk</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -1722,7 +1722,15 @@ function addCardAdjuster(el){
   grip.addEventListener('pointerdown',function(ev){
     if(window.matchMedia('(max-width:620px)').matches)return;
     ev.preventDefault();el.classList.add('dragging');grip.setPointerCapture(ev.pointerId);
-    function move(e){var target=document.elementFromPoint(e.clientX,e.clientY);var other=target&&target.closest('#view > .card');if(!other||other===el)return;var r=other.getBoundingClientRect();if(e.clientY<r.top+r.height/2)other.before(el);else other.after(el)}
+    function move(e){
+      var cards=Array.from($('#view').children).filter(function(x){return x!==el&&x.classList.contains('card')});
+      if(!cards.length)return;
+      var best=null,bestDist=Infinity,bestRect=null;
+      cards.forEach(function(x){var r=x.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dist=Math.pow(e.clientX-cx,2)+Math.pow(e.clientY-cy,2);if(dist<bestDist){best=x;bestDist=dist;bestRect=r}});
+      if(!best)return;
+      var before=(Math.abs(e.clientY-(bestRect.top+bestRect.height/2))>Math.abs(e.clientX-(bestRect.left+bestRect.width/2)))?e.clientY<bestRect.top+bestRect.height/2:e.clientX<bestRect.left+bestRect.width/2;
+      if(before){if(best.previousElementSibling!==el)best.before(el)}else if(best.nextElementSibling!==el)best.after(el);
+    }
     function up(){el.classList.remove('dragging');grip.removeEventListener('pointermove',move);grip.removeEventListener('pointerup',up);grip.removeEventListener('pointercancel',up);var order=Array.from($('#view').children).map(function(x){return x.dataset.layoutKey}).filter(Boolean);var all=readLayout(CARD_ORDER_KEY);all[tab]=order;saveLayout(CARD_ORDER_KEY,all)}
     grip.addEventListener('pointermove',move);grip.addEventListener('pointerup',up);grip.addEventListener('pointercancel',up);
   });
