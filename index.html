@@ -1700,6 +1700,14 @@ function cNiralaSheet(){
 
 function draw(){
   var savedScrollY=window.scrollY;
+  var oldView=$('#view'),anchor=null;
+  if(oldView){
+    var oldCards=Array.from(oldView.children);
+    for(var ai=0;ai<oldCards.length;ai++){
+      var ar=oldCards[ai].getBoundingClientRect();
+      if(ar.bottom>0){anchor={index:ai,top:ar.top};break}
+    }
+  }
   var v=$('#view');v.textContent='';
   document.querySelectorAll('.tab').forEach(function(b){b.setAttribute('aria-selected',String(b.dataset.tab===tab))});
   document.body.dataset.tab=tab;
@@ -1714,7 +1722,14 @@ function draw(){
   }
   requestAnimationFrame(function(){
     packCards();
-    window.scrollTo({top:savedScrollY,left:0,behavior:'instant'});
+    var newCards=Array.from(v.children);
+    var anchorCard=anchor&&newCards[anchor.index];
+    if(anchorCard){
+      var delta=anchorCard.getBoundingClientRect().top-anchor.top;
+      window.scrollTo(0,Math.max(0,window.scrollY+delta));
+    }else{
+      window.scrollTo(0,savedScrollY);
+    }
     if(window.ResizeObserver){
       if(window.__dailyDeskGridObserver)window.__dailyDeskGridObserver.disconnect();
       window.__dailyDeskGridObserver=new ResizeObserver(function(){requestAnimationFrame(packCards)});
