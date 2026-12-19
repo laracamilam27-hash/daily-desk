@@ -12,6 +12,7 @@
 <style>html{padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}.nirala-connection{padding:14px 16px;max-width:680px;grid-column:1/-1}.nirala-connection .head{margin-bottom:6px}.nirala-connection .hint{font-size:12px}.nirala-connection .in{max-width:420px}.nirala-connection .srow{gap:8px;align-items:center}@media(max-width:600px){.nirala-connection{padding:12px}}
 
 
+.card{position:relative}.card-resize{position:absolute;right:9px;bottom:8px;width:25px;height:22px;border:1px solid var(--color-border);border-radius:7px;background:var(--color-surface);color:var(--color-text-secondary);font-size:15px;line-height:1;cursor:ew-resize;opacity:.5;touch-action:none}.card-resize:hover{opacity:1}@media(max-width:620px){.card-resize{display:none}}
 </style>
 <title>Daily Desk</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -1696,11 +1697,36 @@ function cNiralaSheet(){
   return el;
 }
 /* ---------- draw ---------- */
+var CARD_WIDTH_KEY='dailydesk.cardWidths.v1';
+function readCardWidths(){try{return JSON.parse(localStorage.getItem(CARD_WIDTH_KEY)||'{}')}catch(e){return {}}}
+function saveCardWidth(key,span){var all=readCardWidths();all[key]=span;try{localStorage.setItem(CARD_WIDTH_KEY,JSON.stringify(all))}catch(e){}}
+function addCardAdjuster(el){
+  if(el.querySelector('.card-resize'))return;
+  var handle=h('button',{class:'card-resize',type:'button',title:'Drag to resize this section', 'aria-label':'Resize section'});
+  handle.textContent='↔';
+  handle.addEventListener('pointerdown',function(ev){
+    if(window.matchMedia('(max-width:620px)').matches)return;
+    ev.preventDefault();var startX=ev.clientX;
+    var current=parseInt((el.style.gridColumn||'').match(/span (\\d+)/)?.[1]||((el.className.match(/\\bc(4|6|8|12)\\b/)||[])[1])||4,10);
+    var widths=[3,4,6,8,12],idx=widths.indexOf(current);if(idx<0)idx=1;
+    handle.setPointerCapture(ev.pointerId);
+    function move(e){var delta=e.clientX-startX,step=Math.round(delta/55),next=widths[Math.max(0,Math.min(widths.length-1,idx+step))];el.style.gridColumn='span '+next;handle.dataset.span=next}
+    function up(e){handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',up);handle.removeEventListener('pointercancel',up);var span=Number(handle.dataset.span)||current;saveCardWidth(el.dataset.layoutKey,span);delete handle.dataset.span}
+    handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',up);handle.addEventListener('pointercancel',up);
+  });
+  el.append(handle);
+}
 function draw(){
   var v=$('#view');v.textContent='';
   document.querySelectorAll('.tab').forEach(function(b){b.setAttribute('aria-selected',String(b.dataset.tab===tab))});
   document.body.dataset.tab=tab;
-  (tab==='life'?lifeCards():bizCards()).forEach(function(c){v.append(c)});
+  (tab==='life'?lifeCards():bizCards()).forEach(function(el,i){
+    el.dataset.layoutKey=tab+'-'+i;
+    var saved=readCardWidths(),span=saved[el.dataset.layoutKey];
+    if(span)el.style.gridColumn='span '+span;
+    addCardAdjuster(el);
+    v.append(el);
+  });
   $('#clear').hidden=!S.sample;
   tickUI();
   if(focusId){var el=document.getElementById(focusId);if(el)el.focus();focusId=null}
