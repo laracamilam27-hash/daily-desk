@@ -12,7 +12,7 @@
 <style>html{padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}.nirala-connection{padding:14px 16px;max-width:680px;grid-column:1/-1}.nirala-connection .head{margin-bottom:6px}.nirala-connection .hint{font-size:12px}.nirala-connection .in{max-width:420px}.nirala-connection .srow{gap:8px;align-items:center}@media(max-width:600px){.nirala-connection{padding:12px}}
 
 
-.card{position:relative}.card-resize,.card-height,.card-drag{position:absolute;z-index:4;width:27px;height:25px;border:1px solid var(--color-border-strong);border-radius:8px;background:rgba(255,255,255,.96);color:var(--color-text-secondary);font-size:14px;line-height:1;opacity:0;visibility:hidden;transition:opacity .15s ease,visibility .15s ease;touch-action:none;box-shadow:0 2px 8px rgba(41,16,12,.08)}.card:hover .card-resize,.card:hover .card-height,.card:hover .card-drag,.card:focus-within .card-resize,.card:focus-within .card-height,.card:focus-within .card-drag{opacity:.9;visibility:visible}.card-resize{right:10px;bottom:10px;cursor:ew-resize}.card-height{right:43px;bottom:10px;cursor:ns-resize}.card-drag{right:10px;top:10px;cursor:grab}.card-resize:hover,.card-height:hover,.card-drag:hover{opacity:1!important;background:#fff}.card.dragging{opacity:.55;outline:2px dashed var(--color-primary-action);outline-offset:3px;z-index:5}@media(max-width:620px){.card-resize,.card-height,.card-drag{display:none}}
+
 </style>
 <title>Daily Desk</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -1697,72 +1697,12 @@ function cNiralaSheet(){
   return el;
 }
 /* ---------- draw ---------- */
-var CARD_WIDTH_KEY='dailydesk.cardWidths.v2',CARD_HEIGHT_KEY='dailydesk.cardHeights.v2',CARD_ORDER_KEY='dailydesk.cardOrder.v2';
-function readLayout(key){try{return JSON.parse(localStorage.getItem(key)||'{}')}catch(e){return {}}}
-function saveLayout(key,data){try{localStorage.setItem(key,JSON.stringify(data))}catch(e){}}
-function saveCardWidth(key,span){var all=readLayout(CARD_WIDTH_KEY);all[key]=span;saveLayout(CARD_WIDTH_KEY,all)}
-function saveCardHeight(key,height){var all=readLayout(CARD_HEIGHT_KEY);all[key]=height;saveLayout(CARD_HEIGHT_KEY,all)}
-function addCardAdjuster(el){
-  if(!el.classList.contains('card'))return;
-  if(el.querySelector('.card-resize'))return;
-  function dragResize(handle,axis){
-    handle.addEventListener('pointerdown',function(ev){
-      if(window.matchMedia('(max-width:620px)').matches)return;
-      ev.preventDefault();var start=(axis==='x'?ev.clientX:ev.clientY),current=axis==='x'?parseInt((el.style.gridColumn||'').match(/span (\\d+)/)?.[1]||((el.className.match(/\\bc(4|6|8|12)\\b/)||[])[1])||4,10):(parseInt(el.style.minHeight,10)||Math.ceil(el.getBoundingClientRect().height));
-      var widths=[3,4,6,8,12],idx=widths.indexOf(current);if(axis==='x'&&idx<0)idx=1;
-      handle.setPointerCapture(ev.pointerId);
-      function move(e){var delta=(axis==='x'?e.clientX:e.clientY)-start;if(axis==='x'){var next=widths[Math.max(0,Math.min(widths.length-1,idx+Math.round(delta/55)))];el.style.gridColumn='span '+next;handle.dataset.value=next}else{var next=Math.max(150,Math.min(900,Math.round((current+delta)/20)*20));el.style.minHeight=next+'px';handle.dataset.value=next}}
-      function up(){handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',up);handle.removeEventListener('pointercancel',up);var value=Number(handle.dataset.value)||current;if(axis==='x')saveCardWidth(el.dataset.layoutKey,value);else saveCardHeight(el.dataset.layoutKey,value);delete handle.dataset.value}
-      handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',up);handle.addEventListener('pointercancel',up);
-    });
-  }
-  var width=h('button',{class:'card-resize',type:'button',title:'Drag to change width','aria-label':'Resize section width'});width.textContent='↔';dragResize(width,'x');
-  var height=h('button',{class:'card-height',type:'button',title:'Drag to change height','aria-label':'Resize section height'});height.textContent='↕';dragResize(height,'y');
-  var grip=h('button',{class:'card-drag',type:'button',title:'Drag to move section','aria-label':'Move section'});grip.textContent='⠿';
-  grip.addEventListener('pointerdown',function(ev){
-    if(window.matchMedia('(max-width:620px)').matches)return;
-    ev.preventDefault();
-    var view=$('#view');
-    var others=Array.from(view.children).filter(function(x){return x!==el&&x.classList.contains('card')}).map(function(x){
-      var r=x.getBoundingClientRect();
-      return {node:x,top:r.top,left:r.left,right:r.right,bottom:r.bottom,cx:r.left+r.width/2,cy:r.top+r.height/2};
-    }).sort(function(a,b){return Math.abs(a.cy-b.cy)>24?a.cy-b.cy:a.left-b.left});
-    el.classList.add('dragging');
-    grip.setPointerCapture(ev.pointerId);
-    function up(e){
-      el.classList.remove('dragging');
-      grip.removeEventListener('pointermove',move);
-      grip.removeEventListener('pointerup',up);
-      grip.removeEventListener('pointercancel',up);
-      var x=e.clientX,y=e.clientY,target=null;
-      for(var i=0;i<others.length;i++){
-        var r=others[i];
-        var sameRow=Math.abs(y-r.cy)<Math.max(35,(r.bottom-r.top)*.35);
-        if(y<r.cy- Math.max(25,(r.bottom-r.top)*.25) || (sameRow&&x<r.cx)){
-          target=r.node;break;
-        }
-      }
-      if(target)target.before(el);else view.append(el);
-      var order=Array.from(view.children).map(function(node){return node.dataset.layoutKey}).filter(Boolean);
-      var all=readLayout(CARD_ORDER_KEY);all[tab]=order;saveLayout(CARD_ORDER_KEY,all);
-    }
-    function move(e){el.style.transform='translate3d(0,0,0)';}
-    grip.addEventListener('pointermove',move);
-    grip.addEventListener('pointerup',up);
-    grip.addEventListener('pointercancel',up);
-  });
-  el.append(width,height,grip);
-}
+
 function draw(){
   var v=$('#view');v.textContent='';
   document.querySelectorAll('.tab').forEach(function(b){b.setAttribute('aria-selected',String(b.dataset.tab===tab))});
   document.body.dataset.tab=tab;
   var cards=(tab==='life'?lifeCards():bizCards());
-  cards.forEach(function(el,i){el.dataset.layoutKey=tab+'-'+i;addCardAdjuster(el)});
-  var widths=readLayout(CARD_WIDTH_KEY),heights=readLayout(CARD_HEIGHT_KEY),orders=readLayout(CARD_ORDER_KEY);
-  cards.forEach(function(el){var key=el.dataset.layoutKey;if(widths[key])el.style.gridColumn='span '+widths[key];if(heights[key])el.style.minHeight=heights[key]+'px'});
-  var order=orders[tab]||[];
-  cards.sort(function(a,b){var ai=order.indexOf(a.dataset.layoutKey),bi=order.indexOf(b.dataset.layoutKey);if(ai<0)ai=9999;if(bi<0)bi=9999;return ai-bi});
   cards.forEach(function(el){v.append(el)});
   $('#clear').hidden=!S.sample;
   tickUI();
