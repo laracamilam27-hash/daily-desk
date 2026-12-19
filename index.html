@@ -1699,6 +1699,7 @@ function cNiralaSheet(){
 /* ---------- draw ---------- */
 
 function draw(){
+  var savedScrollY=window.scrollY;
   var v=$('#view');v.textContent='';
   document.querySelectorAll('.tab').forEach(function(b){b.setAttribute('aria-selected',String(b.dataset.tab===tab))});
   document.body.dataset.tab=tab;
@@ -1713,6 +1714,7 @@ function draw(){
   }
   requestAnimationFrame(function(){
     packCards();
+    window.scrollTo({top:savedScrollY,left:0,behavior:'instant'});
     if(window.ResizeObserver){
       if(window.__dailyDeskGridObserver)window.__dailyDeskGridObserver.disconnect();
       window.__dailyDeskGridObserver=new ResizeObserver(function(){requestAnimationFrame(packCards)});
@@ -1721,7 +1723,7 @@ function draw(){
   });
   $('#clear').hidden=!S.sample;
   tickUI();
-  if(focusId){var el=document.getElementById(focusId);if(el)el.focus();focusId=null}
+  if(focusId){var el=document.getElementById(focusId);if(el)el.focus({preventScroll:true});focusId=null}
 }
 document.querySelectorAll('.tab').forEach(function(b){
   b.addEventListener('click',function(){
