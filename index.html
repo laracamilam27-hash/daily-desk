@@ -1583,7 +1583,8 @@ function cCalendar(ns){
     h('button',{class:'btn',type:'submit'},calEditing?'Save changes':'Add to Google Calendar'),
     calEditing?h('button',{class:'link wide',type:'button',onclick:function(){calEditing=null;draw()}},'Cancel editing'):null
   );
-  var upcoming=calEvents.filter(function(ev){return ev.status!=='cancelled'}).sort(function(a,b){return new Date((a.start||{}).dateTime||(a.start||{}).date||0)-new Date((b.start||{}).dateTime||(b.start||{}).date||0)});
+  var todayStart=new Date();todayStart.setHours(0,0,0,0);var fourDaysEnd=new Date(todayStart);fourDaysEnd.setDate(fourDaysEnd.getDate()+4);
+  var upcoming=calEvents.filter(function(ev){if(ev.status==='cancelled')return false;var raw=(ev.start||{}).dateTime||(ev.start||{}).date;if(!raw)return false;var eventDate=new Date(raw);eventDate.setHours(0,0,0,0);return eventDate>=todayStart&&eventDate<fourDaysEnd}).sort(function(a,b){return new Date((a.start||{}).dateTime||(a.start||{}).date||0)-new Date((b.start||{}).dateTime||(b.start||{}).date||0)});
   var list=upcoming.map(function(ev){
     var st=ev.start.dateTime?new Date(ev.start.dateTime):parse(ev.start.date);
     var end=ev.end&&ev.end.dateTime?new Date(ev.end.dateTime):null;
@@ -1594,10 +1595,10 @@ function cCalendar(ns){
       h('div',{class:'cal-actions'},h('button',{class:'link',type:'button',onclick:function(){calEdit(ev)}},'Edit'),h('button',{class:'link',type:'button',onclick:function(){calDelete(ev)}},'Delete'))
     );
   });
-  var state=!gToken()?'Connect Google sign-in to load Calendar.':calLoading?'Loading your calendar…':calError?calError:(list.length?'':'No events in the next 31 days.');
+  var state=!gToken()?'Connect Google sign-in to load Calendar.':calLoading?'Loading your calendar…':calError?calError:(list.length?'':'No events in the next 4 days.');
   if(gToken())calLoad(false);
   return card('c6',head('Google Calendar',ns==='life'?'Personal agenda':'Work & business agenda',h('button',{class:'link',type:'button',onclick:function(){calLoad(true)}},'Refresh')),
-    h('div',{class:'hint'},'Events from your primary Google Calendar · next 31 days'),
+    h('div',{class:'hint'},'Events from your primary Google Calendar · next 4 days'),
     form,
     h('div',{class:'cal-list'},list.length?list:[h('div',{class:'empty'},state)])
   );
