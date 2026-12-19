@@ -1707,7 +1707,7 @@ function addCardAdjuster(el){
   handle.addEventListener('pointerdown',function(ev){
     if(window.matchMedia('(max-width:620px)').matches)return;
     ev.preventDefault();var startX=ev.clientX;
-    var current=parseInt((el.style.gridColumn||'').match(/span (\\d+)/)?.[1]||((el.className.match(/\\bc(4|6|8|12)\\b/)||[])[1])||4,10);
+    var current=parseInt((el.style.gridColumn||'').match(/span (\d+)/)?.[1]||((el.className.match(/\bc(4|6|8|12)\b/)||[])[1])||4,10);
     var widths=[3,4,6,8,12],idx=widths.indexOf(current);if(idx<0)idx=1;
     handle.setPointerCapture(ev.pointerId);
     function move(e){var delta=e.clientX-startX,step=Math.round(delta/55),next=widths[Math.max(0,Math.min(widths.length-1,idx+step))];el.style.gridColumn='span '+next;handle.dataset.span=next}
