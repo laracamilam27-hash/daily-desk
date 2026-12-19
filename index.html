@@ -817,7 +817,7 @@ function refreshBudget(force){
   var old=$('#budget-card');if(!old)return;
   var ae=document.activeElement;
   if(!force&&ae&&old.contains(ae)&&(ae.tagName==='INPUT'||ae.tagName==='SELECT'))return;
-  old.replaceWith(cBudget());
+  draw();
 }
 function stopWatch(){unwatch.forEach(function(u){try{u()}catch(e){}});unwatch=[]}
 function startWatch(){
